@@ -2,7 +2,8 @@ name: citra-build
 
 on:
   push:
-    branches: [ "*" ]
+    # Not the fork's dualscreen branch, which dualscreen.yml builds.
+    branches-ignore: [ "dualscreen" ]
     tags: [ "*" ]
   pull_request:
     branches: [ master ]

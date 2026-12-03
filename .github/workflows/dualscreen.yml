@@ -1,0 +1,142 @@
+# Builds this fork's libretro core for Linux and Windows on every push to the
+# dualscreen branch and publishes both as one rolling pre-release, "nightly":
+# azahar_libretro.so.zip and azahar_libretro.dll.zip, always at the same
+# address, beside version.json, for Dualscreen
+# (github.com/joshbirnholz/dual-screen) to play 3DS games with and to update
+# itself from. The upstream workflows still run on master.
+#
+# The same builds as upstream's libretro.yml, for x86-64 only, since every
+# device that plays 3DS games in Dualscreen is a PC or a Steam Deck. The
+# release is replaced with whichever of them succeeded.
+
+name: Dualscreen nightly
+
+on:
+  push:
+    branches: [dualscreen]
+    paths-ignore:
+      - '*.md'
+  workflow_dispatch:
+
+# One at a time; a push during a build waits rather than cancelling it.
+concurrency:
+  group: dualscreen-nightly
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+env:
+  CORE_ARGS: -DENABLE_LIBRETRO=ON
+
+jobs:
+  linux:
+    name: Linux x86-64
+    runs-on: ubuntu-22.04
+    env:
+      BUILD_DIR: build/linux-x86_64
+      EXTRA_PATH: bin/Release
+      EXTRA_CORE_ARGS: -DCMAKE_C_COMPILER=gcc-12 -DCMAKE_CXX_COMPILER=g++-12 -DENABLE_LTO=OFF
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          submodules: recursive
+      - name: Install tools
+        run: |
+          sudo apt-get update -y
+          sudo apt-get install -y llvm ccache
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/ccache
+          key: ccache-linux-${{ github.sha }}
+          restore-keys: ccache-linux-
+      - name: Build
+        run: |
+          cmake $CORE_ARGS $EXTRA_CORE_ARGS -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache . -B $BUILD_DIR
+          cmake --build $BUILD_DIR --target citra_libretro --config Release -j $(nproc)
+          llvm-strip -s $BUILD_DIR/$EXTRA_PATH/azahar_libretro.so
+      - name: Dualscreen's calls are there
+        run: |
+          gcc -O1 -o api-check dist/dualscreen/api_check.c -Isrc/citra_libretro/dualscreen -ldl
+          ./api-check "$BUILD_DIR/$EXTRA_PATH/azahar_libretro.so"
+      - name: Zip
+        run: |
+          mkdir -p dist-out
+          zip -j -9 dist-out/azahar_libretro.so.zip $BUILD_DIR/$EXTRA_PATH/azahar_libretro.so
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux
+          path: dist-out/azahar_libretro.so.zip
+
+  windows:
+    name: Windows x86-64
+    runs-on: ubuntu-latest
+    env:
+      BUILD_DIR: build/windows-x86_64
+      EXTRA_CORE_ARGS: -DENABLE_LTO=OFF -G Ninja
+      CMAKE: x86_64-w64-mingw32.static-cmake
+      IMAGE: reallibretroretroarch/libretro-build-mxe-win-cross-cores:mingw12
+      EXTRA_PATH: bin/Release
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          submodules: recursive
+      - name: Build in cross-container
+        run: |
+          docker pull $IMAGE
+          docker run --rm --user root \
+              -v "${GITHUB_WORKSPACE}:${GITHUB_WORKSPACE}" \
+              -w "${GITHUB_WORKSPACE}" \
+              $IMAGE \
+              bash -lc "\
+                  ${CMAKE} $CORE_ARGS $EXTRA_CORE_ARGS . -B $BUILD_DIR && \
+                  ${CMAKE} --build $BUILD_DIR --target citra_libretro --config Release -j $(nproc) && \
+                  x86_64-w64-mingw32.static-strip -s $BUILD_DIR/$EXTRA_PATH/azahar_libretro.dll"
+      - name: Dualscreen's calls are exported
+        run: |
+          sudo apt-get install -y binutils-mingw-w64-x86-64 >/dev/null
+          x86_64-w64-mingw32-objdump -p $BUILD_DIR/$EXTRA_PATH/azahar_libretro.dll | grep -q dualscreen_azahar_get_api
+          x86_64-w64-mingw32-objdump -p $BUILD_DIR/$EXTRA_PATH/azahar_libretro.dll | grep -q retro_run
+      - name: Zip
+        run: |
+          mkdir -p dist-out
+          zip -j -9 dist-out/azahar_libretro.dll.zip $BUILD_DIR/$EXTRA_PATH/azahar_libretro.dll
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: dist-out/azahar_libretro.dll.zip
+
+  publish:
+    name: Publish
+    needs: [linux, windows]
+    if: ${{ always() && (needs.linux.result == 'success' || needs.windows.result == 'success') }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Replace the nightly release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ls -la dist
+          if [ -z "$(ls -A dist 2>/dev/null)" ]; then
+            echo "::error::Nothing was built."
+            exit 1
+          fi
+          cat > dist/version.json <<EOF
+          {"build": ${{ github.run_number }}, "commit": "${GITHUB_SHA}", "branch": "${GITHUB_REF_NAME}", "built": "$(date -u +%Y-%m-%dT%H:%M:%SZ)"}
+          EOF
+          cat > notes.md <<EOF
+          Azahar for Dualscreen, build ${{ github.run_number }} (${GITHUB_SHA::7}).
+
+          Stock Azahar's libretro core with what Dualscreen needs on top: amiibo,
+          the game's own keyboard and the 3DS cameras. Dualscreen downloads and
+          updates it by itself when Settings > System > 3DS Emulator is set to
+          Azahar for Dualscreen.
+          EOF
+          gh release delete nightly --yes --cleanup-tag -R "$GITHUB_REPOSITORY" || true
+          gh release create nightly dist/* -R "$GITHUB_REPOSITORY" \
+            --prerelease --target "$GITHUB_SHA" \
+            --title "Azahar for Dualscreen, build ${{ github.run_number }}" --notes-file notes.md

@@ -30,6 +30,7 @@
 
 #include "citra_libretro/citra_libretro.h"
 #include "citra_libretro/core_settings.h"
+#include "citra_libretro/dualscreen/dualscreen_service.h"
 #include "citra_libretro/environment.h"
 #include "citra_libretro/input/input_factory.h"
 
@@ -82,6 +83,9 @@ void retro_init() {
 
     // Setup default, stub handlers for HLE applets
     Frontend::RegisterDefaultApplets(Core::System::GetInstance());
+    // Dualscreen's keyboard and camera in place of the stubs, for a frontend
+    // that asks for them -- see dualscreen/dualscreen_azahar.h.
+    DualscreenAzahar::RegisterFrontend(Core::System::GetInstance());
 
     // Register generic image interface
     Core::System::GetInstance().RegisterImageInterface(
@@ -206,6 +210,8 @@ static void UpdateSettings() {
         emu_instance->emu_window = std::make_unique<EmuWindow_LibRetro>();
     }
 
+    DualscreenAzahar::ApplySettings();
+
     // Update the framebuffer sizing.
     emu_instance->emu_window->UpdateLayout();
 
@@ -227,6 +233,7 @@ void retro_run() {
     // Check to see if we actually have any config updates to process.
     if (LibRetro::HasUpdatedConfig()) {
         LibRetro::ParseCoreOptions();
+        DualscreenAzahar::ApplySettings();
         Core::System::GetInstance().ApplySettings();
         emu_instance->emu_window->UpdateLayout();
     }
@@ -284,6 +291,8 @@ void retro_run() {
         emu_instance->first_run_loop = false;
         Core::System::GetInstance().RegisterCoreLoopThreadId();
     }
+
+    DualscreenAzahar::BeforeRun();
 
     while (!emu_instance->emu_window->HasSubmittedFrame()) {
         auto result = Core::System::GetInstance().RunLoop();
@@ -645,6 +654,7 @@ bool retro_load_game(const struct retro_game_info* info) {
 void retro_unload_game() {
     LOG_DEBUG(Frontend, "Unloading game...");
     Core::System::GetInstance().Shutdown();
+    DualscreenAzahar::Reset();
 }
 
 unsigned retro_get_region() {
