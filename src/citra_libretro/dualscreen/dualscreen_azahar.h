@@ -66,9 +66,10 @@ struct dualscreen_azahar_api {
     int (*amiibo_state)(void);
     /* Holds the amiibo in this file (a 540-byte or longer dump) to the
      * console. The game reads it -- and writes its save data back into this
-     * file, as a real figure would be written -- until it is taken away.
-     * 0 when the file is not one; otherwise it is scanned at the next
-     * retro_run(). */
+     * file, as a real figure would be written. It is held there from when
+     * the game next looks for a figure until the game has been done with it
+     * for ten seconds, as a figure is tapped rather than left on the console.
+     * 0 when the file is not one; otherwise it waits for the game to look. */
     int (*load_amiibo)(const char* path);
     /* Takes it away again. */
     void (*remove_amiibo)(void);

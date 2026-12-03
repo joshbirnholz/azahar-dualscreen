@@ -2,7 +2,9 @@ name: citra-format
 
 on:
   push:
-    branches: [ "*" ]
+    # Not the fork's dualscreen branch: upstream's check trips on files of
+    # upstream's own there.
+    branches-ignore: [ "dualscreen" ]
   pull_request:
     branches: [ master ]
 

@@ -46,6 +46,8 @@ std::atomic<uint32_t> amiibo_write_count{0};
 std::string amiibo_held;
 std::optional<std::filesystem::file_time_type> amiibo_held_written;
 int amiibo_check_countdown = 0;
+// Frames since the game last had the figure held, while one is.
+int amiibo_idle_frames = 0;
 
 std::optional<std::filesystem::file_time_type> WrittenAt(const std::string& path) {
     std::error_code error;
@@ -133,9 +135,18 @@ void ServiceAmiibo() {
         }
     }
     const bool active = nfc->IsTagActive();
-    if (!active && !amiibo_held.empty()) {
+    // Held to the console as a figure is tapped, not left on it: once the
+    // game has been done with it for ten seconds -- time enough to ask for it
+    // again to write to it -- it is taken away, so the next time the game
+    // looks it finds nothing until Dualscreen holds one again.
+    if (active || amiibo_held.empty()) {
+        amiibo_idle_frames = 0;
+    } else if (++amiibo_idle_frames >= 600) {
+        LOG_INFO(Service_NFC, "Dualscreen: the game is done with {}", amiibo_held);
+        nfc->RemoveAmiibo();
         amiibo_held.clear();
         amiibo_held_written.reset();
+        amiibo_idle_frames = 0;
     }
     amiibo_state_now = active                         ? DUALSCREEN_AZAHAR_AMIIBO_IN_USE
                        : nfc->IsSearchingForAmiibos() ? DUALSCREEN_AZAHAR_AMIIBO_LOOKING
@@ -580,6 +591,7 @@ void Reset() {
     }
     amiibo_held.clear();
     amiibo_held_written.reset();
+    amiibo_idle_frames = 0;
     amiibo_state_now = DUALSCREEN_AZAHAR_AMIIBO_NOT_LOOKING;
 }
 
