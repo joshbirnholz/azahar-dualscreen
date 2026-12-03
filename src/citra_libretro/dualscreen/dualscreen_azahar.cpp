@@ -76,8 +76,10 @@ int LoadAmiibo(const char* path) {
     }
     std::error_code error;
     const auto size = std::filesystem::file_size(std::filesystem::u8path(path), error);
-    // An NTAG215 dump: 540 bytes, or 532 or 572 from some dumpers.
-    if (error || size < 532 || size > 4096) {
+    // An NTAG215 dump: 540 bytes, or 572 from some dumpers. Azahar reads the
+    // first 540, so a shorter one -- 532, without the password pages -- is
+    // not one it can hold.
+    if (error || size < 540 || size > 4096) {
         LOG_WARNING(Service_NFC, "Dualscreen: {} is not an amiibo", path);
         return 0;
     }
